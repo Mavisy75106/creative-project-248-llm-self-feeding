@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>LLM Self-Feeding Collapse — AI 反芻悖論</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a12;color:#c8c8d8;font-family:'Segoe UI',system-ui,sans-serif;overflow-x:hidden;touch-action:none}
+#app{max-width:900px;margin:0 auto;padding:12px}
+h1{text-align:center;font-size:1.3em;color:#e0e0f0;margin:8px 0 4px;letter-spacing:1px}
+.sub{text-align:center;font-size:.75em;color:#666;margin-bottom:12px}
+#modes{display:flex;justify-content:center;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.mbtn{padding:6px 12px;border:1px solid #333;background:#15152a;color:#888;border-radius:6px;cursor:pointer;font-size:.8em;transition:all .2s}
+.mbtn.active{background:#1a1a4a;color:#7af;border-color:#46a}
+canvas{display:block;width:100%;border-radius:10px;background:#0d0d1a;margin-bottom:8px}
+#hud{display:flex;justify-content:space-between;font-size:.7em;color:#555;padding:4px 0}
+#log{height:48px;overflow-y:auto;font-size:.65em;color:#446;background:#08081a;border-radius:6px;padding:4px 8px;font-family:monospace}
+#controls{display:flex;justify-content:center;gap:8px;margin-top:6px}
+.ctrl{padding:5px 12px;border:1px solid #2a2a4a;background:#12122a;color:#6af;border-radius:5px;cursor:pointer;font-size:.75em}
+.ctrl:hover{background:#1a1a4a}
+</style>
+</head>
+<body>
+<div id="app">
+<h1>🌀 LLM Self-Feeding Collapse</h1>
+<div class="sub">AI 反芻悖論 — 資訊熵螺旋與模型退化視覺化</div>
+<div id="modes">
+<button class="mbtn active" data-m="0">⚡ 粒子流動 Pipeline</button>
+<button class="mbtn" data-m="1">📉 熵衰退 Scatter</button>
+<button class="mbtn" data-m="2">🔗 幻覺鏈 Chain</button>
+<button class="mbtn" data-m="3">🏟️ 模型競技場 Arena</button>
+</div>
+<canvas id="c"></canvas>
+<div id="hud"><span id="hudL">迭代: 0</span><span id="hudR">熵值: 1.000</span><span id="hudD">世代: 1</span></div>
+<div id="log"></div>
+<div id="controls">
+<button class="ctrl" id="btnPlay">▶ 開始循環</button>
+<button class="ctrl" id="btnReset">↻ 重置</button>
+</div>
+</div>
+<script>
+(function(){
+'use strict';
+const PI=Math.PI,TAU=2*PI;
+const SEED=42;
+let s=SEED;
+function rng(){s=(s*1664525+1013904223)>>>0;return(s>>>0)/4294967296}
+function rngF(a,b){return a+rng()*(b-a)}
+function rngInt(a,b){return a+Math.floor(rng()*(b-a+1))}
+
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+const modes=document.querySelectorAll('.mbtn');
+const hudL=document.getElementById('hudL');
+const hudR=document.getElementById('hudR');
+const hudD=document.getElementById('hudD');
+const logEl=document.getElementById('log');
+const btnPlay=document.getElementById('btnPlay');
+const btnReset=document.getElementById('btnReset');
+
+let mode=0;
+let iter=0;
+let running=false;
+let particles=[];
+let facts=[];
+let animId=null;
+let t=0;
+let entropy=1.0;
+let generations=1;
+
+const factPool=[
+  {orig:"量子電腦能在 1 小時內破解 RSA-2048",text:"量子電腦能快速破解加密",mut:"量子電腦能在 1 小時內破解 RSA-2048",gen:1},
+  {orig:"LLM 訓練數據將在 2026 年耗盡",text:"網路內容將被 LLM 消耗完畢",mut:"LLM 訓練數據將在 2026 年耗盡",gen:1},
+  {orig:"OpenAI 發布 GPT-5 支援長上下文",text:"GPT-5 支援超長上下文窗口",mut:"OpenAI 發布 GPT-5 支援長上下文",gen:1},
+  {orig:"AI 生成內容將佔網路資訊 90%",text:"AI 內容主導網路資訊",mut:"AI 生成內容將佔網路資訊 90%",gen:1},
+  {orig:"LLM 自我訓練導致品質螺旋下降",text:"自我訓練產生資訊熵增",mut:"LLM 自我訓練導致品質螺旋下降",gen:1},
+  {orig:"資料污染使模型退化",text:"訓練數據被 AI 內容污染",mut:"資料污染使模型退化",gen:1},
+  {orig:"多模型循環訓練加速Collapse",text:"多模型互餵加速退化",mut:"多模型循環訓練加速 Collapse",gen:1},
+  {orig:"AI 模型開始忘記原始訓練知識",text:"模型災難性遺忘",mut:"AI 模型開始忘記原始訓練知識",gen:1},
+  {orig:"LLM 輸出方差隨迭代呈指數下降",text:"輸出多樣性急遽衰退",mut:"LLM 輸出方差隨迭代呈指數下降",gen:1},
+  {orig:"數據市場出現 AI-Generated-Only 區域",text:"純 AI 內容隔離區",mut:"數據市場出現 AI-Generated-Only 區域",gen:1},
+  {orig:"LLM 產生幻覺率隨世代增加",text:"幻覺率隨訓練世代遞增",mut:"LLM 產生幻覺率隨世代增加",gen:1},
+  {orig:"知識蒸發：原始人類知識比例低於 10%",text:"人類知識被稀釋",mut:"知識蒸發：原始人類知識比例低於 10%",gen:1},
+  {orig:"模型收斂到局部最佳化死胡同",text:"模型收斂偏差",mut:"模型收斂到局部最佳化死胡同",gen:1},
+  {orig:"LLM 評估指標失真 (inception drift)",text:"評估指標自我參考失真",mut:"LLM 評估指標失真 (inception drift)",gen:1},
+  {orig:"多代理系統產生共謀幻覺",text:"代理共謀產生錯誤共識",mut:"多代理系統產生共謀幻覺",gen:1},
+  {orig:"LLM 輸出開始自我複製同義詞",text:"同義詞無限循環",mut:"LLM 輸出開始自我複製同義詞",gen:1},
+  {orig:"語義壓縮導致細微差別消失",text:"語意細節丟失",mut:"語義壓縮導致細微差別消失",gen:1},
+  {orig:"AI 生成音頻/影片比例超過真人",text:"AI 多媒體內容主導",mut:"AI 生成音頻/影片比例超過真人",gen:1},
+  {orig:"LLM 代碼庫自我迭代產生 bug",text:"代碼自我迭代累積錯誤",mut:"LLM 代碼庫自我迭代產生 bug",gen:1},
+  {orig:"模型坍縮到单一輸出分佈",text:"分佈坍縮",mut:"模型坍縮到單一輸出分佈",gen:1}
+];
+
+const modelNames=["GPT-5","Claude 4","Gemini 2.5","Llama 4","GLM-5","Qwen 3"];
+const modelColors=["#ff6b6b","#ffd93d","#6bcb77","#4d96ff","#ff8c42","#9b59b6"];
+
+let phase=0;
+let particles2=[];
+let chainNodes=[];
+let arenaBars=[];
+let arenaT=0;
+
+function resize(){
+  const w=Math.min(876,window.innerWidth-24);
+  canvas.width=w;
+  canvas.height=Math.min(480,Math.round(w*0.55));
+}
+resize();
+window.addEventListener('resize',resize);
+
+function addLog(m){
+  const ts=(++phase).toString().padStart(3,'0');
+  logEl.innerHTML+=`<div>[${ts}] ${m}</div>`;
+  if(logEl.children.length>50)logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop=logEl.scrollHeight;
+}
+addLog("初始化 LLM Self-Feeding Collapse 視覺化系統");
+
+modes.forEach(b=>{
+  b.addEventListener('click',()=>{
+    modes.forEach(m=>m.classList.remove('active'));
+    b.classList.add('active');
+    mode=+b.dataset.m;
+    t=0;
+    initMode();
+  });
+});
+
+btnPlay.addEventListener('click',()=>{running=!running;btnPlay.textContent=running?"⏸ 暫停":"▶ 開始循環";if(running)addLog("模擬開始")});
+btnReset.addEventListener('click',()=>{
+  iter=0;entropy=1.0;generations=1;phase=0;
+  particles=[];particles2=[];chainNodes=[];arenaBars=[];
+  running=false;
+  btnPlay.textContent="▶ 開始循環";
+  logEl.innerHTML="";
+  addLog("系統重置");
+  initMode();
+});
+
+function initMode(){
+  particles=[];particles2=[];chainNodes=[];arenaBars=[];
+  if(mode===0)initPipeline();
+  else if(mode===1)initScatter();
+  else if(mode===2)initChain();
+  else if(mode===3)initArena();
+}
+
+// === MODE 0: PARTICLE FLOW PIPELINE ===
+function initPipeline(){
+  addLog("⚡ 粒子流動模式：初始化 LLM 推論管道");
+  for(let i=0;i<60;i++){
+    particles.push({
+      x:0,y:0,
+      stage:rngInt(0,4),
+      progress:rng()*0.15,
+      size:rngF(1.5,3),
+      hue:rngF(0,360),
+      speed:rngF(0.003,0.008),
+      alpha:rngF(0.5,1)
+    });
+  }
+}
+
+function drawPipeline(){
+  const W=canvas.width,H=canvas.height;
+  ctx.fillStyle='#0d0d1a';ctx.fillRect(0,0,W,H);
+  
+  const stages=["輸入 Tokenize","注意力 Attention","KV Cache","解碼 Decode","輸出 Output"];
+  const stageX=[];
+  const pad=W*0.08;
+  const step=(W-2*pad)/(stages.length-1);
+  for(let i=0;i<stages.length;i++)stageX.push(pad+i*step);
+  
+  // Pipeline stages
+  ctx.textAlign='center';
+  ctx.font=`bold ${Math.max(9,W*0.012)}px sans-serif`;
+  for(let i=0;i<stages.length;i++){
+    const x=stageX[i];
+    const y=H*0.12;
+    // Stage box
+    ctx.fillStyle=i===0?'#1a1a3a':i===4?'#1a2a1a':'#151528';
+    const bw=W*0.1;
+    const bh=H*0.3;
+    const bx=x-bw/2;
+    const by=y+bh;
+    ctx.beginPath();
+    ctx.roundRect(bx,by,bw,bh,6);
+    ctx.fill();
+    ctx.strokeStyle='#2a2a5a';
+    ctx.lineWidth=1;
+    ctx.stroke();
+    // Arrow
+    if(i<stages.length-1){
+      ctx.fillStyle='#334';
+      ctx.beginPath();
+      ctx.moveTo(x+bw/2+4,y+bh/2-6);
+      ctx.lineTo(x+step-bw/2-4,y+bh/2);
+      ctx.lineTo(x+bw/2+4,y+bh/2+6);
+      ctx.fill();
+    }
+    // Label
+    ctx.fillStyle='#889';
+    ctx.font=`${Math.max(8,W*0.01)}px sans-serif`;
+    ctx.fillText(stages[i],x,y+bh+14);
+  }
+  
+  // Draw particles flowing through stages
+  const cy=H*0.12+H*0.3/2;
+  for(const p of particles){
+    p.progress+=p.speed*(running?1:0.1);
+    if(p.progress>1){
+      p.progress=0;
+      p.stage=Math.min(4,p.stage+1);
+      p.hue+=(1-p_entropy())*30;
+      p.alpha=rngF(0.3,0.9);
+    }
+    if(p.stage>4){
+      p.stage=0;
+      p.progress=0;
+      p.hue=rngF(0,360);
+    }
+    const sx=stageX[p.stage];
+    const px=sx+p.progress*step;
+    const py=cy+Math.sin(t*0.02+p.x)*3;
+    // Color based on entropy - shifts from rainbow to monochrome
+    const diversity=entropy;
+    const hue=p.hue*diversity;
+    ctx.fillStyle=`hsla(${hue%360},80%,60%,${p.alpha})`;
+    ctx.beginPath();
+    ctx.arc(px,py,p.size*(0.5+0.5*diversity),0,TAU);
+    ctx.fill();
+    // Trail
+    ctx.strokeStyle=`hsla(${hue%360},60%,50%,${p.alpha*0.3})`;
+    ctx.lineWidth=p.size*0.3;
+    ctx.beginPath();
+    ctx.moveTo(px,py);
+    ctx.lineTo(px-p.speed*step*3*10,py);
+    ctx.stroke();
+  }
+  
+  // Entropy indicator
+  ctx.fillStyle='#445';
+  ctx.font=`${Math.max(10,W*0.012)}px sans-serif`;
+  ctx.textAlign='center';
+  ctx.fillText(`資訊熵: ${entropy.toFixed(3)}`,W/2,H*0.75);
+  
+  // Collapse visualization
+  const collapseY=H*0.82;
+  ctx.fillStyle='#222';
+  ctx.fillRect(W*0.1,collapseY,W*0.8,8);
+  const collapseW=entropy*W*0.8;
+  const grad=ctx.createLinearGradient(W*0.1,collapseY,W*0.1+collapseW,collapseY);
+  grad.addColorStop(0,'#4af');
+  grad.addColorStop(0.5,'#fd4');
+  grad.addColorStop(1,'#f44');
+  ctx.fillStyle=grad;
+  ctx.fillRect(W*0.1,collapseY,collapseW,8);
+  ctx.fillStyle='#556';
+  ctx.font=`${Math.max(9,W*0.01)}px sans-serif`;
+  ctx.textAlign='left';
+  ctx.fillText("多樣性收斂",W*0.1,collapseY-12);
+  ctx.textAlign='right';
+  ctx.fillText("Collapse",W*0.9,collapseY-12);
+}
+
+function p_entropy(){return entropy}
+
+// === MODE 1: ENTROPY SCATTER ===
+function initScatter(){
+  addLog("📉 熵衰退模式：初始化 Collapse 曲線");
+  for(let g=1;g<=20;g++){
+    const baseE=Math.exp(-g*0.15)+0.05;
+    const scatter=baseE+rngF(-0.05,0.05);
+    particles.push({
+      iter:g,
+      entropy:Math.max(0.05,scatter),
+      orig:g<=4,
+      label:g===5?"⚠ 衰減開始":g===10?"🔻 快速收斂":g===15?"📉 分佈坍縮":""
+    });
+  }
+}
+
+function drawScatter(){
+  const W=canvas.width,H=canvas.height;
+  ctx.fillStyle='#0d0d1a';ctx.fillRect(0,0,W,H);
+  
+  const pad={l:50,r:20,t:30,b:40};
+  const pw=W-pad.l-pad.r;
+  const ph=H-pad.t-pad.b;
+  
+  // Axes
+  ctx.strokeStyle='#334';ctx.lineWidth=1;
+  ctx.beginPath();
+  ctx.moveTo(pad.l,pad.t);
+  ctx.lineTo(pad.l,H-pad.b);
+  ctx.lineTo(W-pad.r,H-pad.b);
+  ctx.stroke();
+  
+  // Labels
+  ctx.fillStyle='#556';
+  ctx.font=`${Math.max(8,W*0.01)}px sans-serif`;
+  ctx.textAlign='center';
+  ctx.fillText("迭代世代 (Iteration)",W/2,H-4);
+  ctx.save();
+  ctx.translate(12,H/2);
+  ctx.rotate(-PI/2);
+  ctx.fillText("資訊熵 (Entropy)",0,0);
+  ctx.restore();
+  
+  // Grid
+  ctx.strokeStyle='#1a1a2a';ctx.lineWidth=0.5;
+  for(let i=0;i<=5;i++){
+    const y=pad.t+ph*(1-i/5);
+    ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(W-pad.r,y);ctx.stroke();
+    ctx.fillStyle='#445';ctx.font='8px sans-serif';ctx.textAlign='right';
+    ctx.fillText((i*0.2).toFixed(1),pad.l-4,y+3);
+  }
+  for(let i=0;i<=10;i++){
+    const x=pad.l+pw*i/10;
+    ctx.beginPath();ctx.moveTo(x,pad.t);ctx.lineTo(x,H-pad.b);ctx.stroke();
+    ctx.fillStyle='#445';ctx.font='8px sans-serif';ctx.textAlign='center';
+    ctx.fillText((i+1).toString(),x,H-pad.b+12);
+  }
+  
+  // Decay curve (theoretical)
+  ctx.strokeStyle='#224466';ctx.lineWidth=1.5;ctx.setLineDash([4,4]);
+  ctx.beginPath();
+  for(let g=1;g<=20;g++){
+    const x=pad.l+pw*(g-1)/19;
+    const e=Math.exp(-g*0.15)+0.05;
+    const y=pad.t+ph*(1-e/0.95);
+    g===1?ctx.moveTo(x,y):ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  
+  // Data points
+  for(const p of particles){
+    const x=pad.l+pw*(p.iter-1)/19;
+    const y=pad.t+ph*(1-p.entropy/0.95);
+    if(p.orig){
+      ctx.fillStyle='#4af';
+      ctx.beginPath();ctx.arc(x,y,4,0,TAU);ctx.fill();
+      if(p.label)addLog(`@${p.iter}: ${p.label}`);
+    }else{
+      const hue=(1-p.entropy*3)*200;
+      ctx.fillStyle=`hsla(${hue%360},70%,60%,0.8)`;
+      ctx.beginPath();ctx.arc(x,y,3,0,TAU);ctx.fill();
+    }
+  }
+  
+  // Entropy annotation
+  ctx.fillStyle='#fd4';
+  ctx.font=`bold ${Math.max(10,W*0.012)}px sans-serif`;
+  ctx.textAlign='center';
+  ctx.fillText(`當前熵值: ${entropy.toFixed(3)} (初始 1.0)`,W/2,18);
+}
+
+// === MODE 2: HALLUCINATION CHAIN ===
+function initChain(){
+  addLog("🔗 幻覺鏈模式：建立事實變異鏈");
+  chainNodes=[];
+  particles=[];
+  const root=factPool[0];
+  chainNodes.push({x:0.5,y:0.15,text:root.orig,node:true,gen:0,size:1});
+  
+  // Build mutation chain
+  const chainLen=6;
+  let prev=root;
+  for(let g=1;g<=chainLen;g++){
+    const base=factPool[g%factPool.length];
+    const mutated=base.text+(g>3?"(變異)":"");
+    const x=0.5+Math.sin(g*1.2)*0.3;
+    const y=0.15+g*0.13;
+    chainNodes.push({x,y,text:mutated,node:true,gen:g,size:Math.max(0.5,1-g*0.08)});
+    
+    if(g>0){
+      const prevN=chainNodes[g-1];
+      const curN=chainNodes[g];
+      particles.push({
+        x1:prevN.x,y1:prevN.y,
+        x2:curN.x,y2:curN.y,
+        progress:0,
+        speed:0.002+rng()*0.003,
+        hue:360-g*40,
+        drift:rngF(-0.03,0.03)
+      });
+    }
+  }
+  
+  // Add side branches
+  for(let i=0;i<4;i++){
+    const parentIdx=rngInt(0,Math.min(3,chainLen));
+    const parent=chainNodes[parentIdx];
+    const sx=parent.x+rngF(0.15,0.25);
+    const sy=parent.y-rngF(0.02,0.05);
+    const sideFact=factPool[rngInt(2,factPool.length-1)];
+    chainNodes.push({x:sx,y:sy,text:`${sideFact.mut}(分支${i+1})`,node:true,gen:parent.gen+1,size:0.6,side:true});
+    
+    particles.push({
+      x1:parent.x,y1:parent.y,
+      x2:sx,y2:sy,
+      progress:0,
+      speed:0.003+rng()*0.002,
+      hue:60+i*60,
+      drift:0
+    });
+  }
+}
+
+function drawChain(){
+  const W=canvas.width,H=canvas.height;
+  ctx.fillStyle='#0d0d1a';ctx.fillRect(0,0,W,H);
+  
+  // Draw connections
+  for(const p of particles){
+    p.progress+=p.speed*(running?1:0.05);
+    if(p.progress>1)p.progress=0;
+    
+    // Drift path
+    ctx.strokeStyle=`hsla(${p.hue},50%,40%,0.15)`;
+    ctx.lineWidth=1;
+    ctx.setLineDash([3,3]);
+    ctx.beginPath();
+    ctx.moveTo(p.x1*W,p.y1*H);
+    const mx=(p.x1+p.x2)/2+p.drift*W;
+    const my=(p.y1+p.y2)/2;
+    ctx.quadraticCurveTo(mx*W,my*H,p.x2*W,p.y2*H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    
+    // Flow particle
+    const t=p.progress;
+    const px=(1-t)*(1-t)*p.x1*W+2*(1-t)*t*mx*W+t*t*p.x2*W;
+    const py=(1-t)*(1-t)*p.y1*H+2*(1-t)*t*my*H+t*t*p.y2*H;
+    ctx.fillStyle=`hsla(${p.hue},70%,60%,0.8)`;
+    ctx.beginPath();ctx.arc(px,py,2,0,TAU);ctx.fill();
+  }
+  
+  // Draw nodes
+  for(const n of chainNodes){
+    const nx=n.x*W;
+    const ny=n.y*H;
+    const r=20*n.size;
+    // Glow
+    const grd=ctx.createRadialGradient(nx,ny,0,nx,ny,r*2);
+    grd.addColorStop(0,n.side?'rgba(100,200,100,0.15)':'rgba(100,150,255,0.15)');
+    grd.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=grd;
+    ctx.beginPath();ctx.arc(nx,ny,r*2,0,TAU);ctx.fill();
+    // Node
+    ctx.fillStyle=n.side?'#1a3a2a':n.gen<3?'#1a1a3a':'#2a1a2a';
+    ctx.strokeStyle=n.side?'#4a8a5a':'#468';
+    ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.arc(nx,ny,r,0,TAU);ctx.fill();ctx.stroke();
+    // Text
+    ctx.fillStyle='#aab';
+    ctx.font=`${Math.max(6,W*0.007)}px sans-serif`;
+    ctx.textAlign='center';
+    ctx.fillText(n.text.substring(0,10),nx,ny+r+12);
+    if(n.text.length>10)ctx.fillText(n.text.substring(10,20),nx,ny+r+22);
+  }
+  
+  // Title
+  ctx.fillStyle='#667';
+  ctx.font=`${Math.max(9,W*0.011)}px sans-serif`;
+  ctx.textAlign='center';
+  ctx.fillText(`幻覺變異深度: ${chainNodes.length} 節點 | 分支: ${chainNodes.filter(n=>n.side).length}`,W/2,H-8);
+}
+
+// === MODE 3: MODEL ARENA ===
+function initArena(){
+  addLog("🏟️ 模型競技場：初始化衰減率比較");
+  arenaBars=[];
+  particles=[];
+  for(let i=0;i<modelNames.length;i++){
+    arenaBars.push({
+      name:modelNames[i],
+      color:modelColors[i],
+      decay:0.1+rng()*0.25,
+      currentE:1.0,
+      maxDecay:0.1+rng()*0.25
+    });
+  }
+  arenaBars.sort((a,b)=>b.decay-a.decay);
+}
+
+function drawArena(){
+  const W=canvas.width,H=canvas.height;
+  ctx.fillStyle='#0d0d1a';ctx.fillRect(0,0,W,H);
+  
+  const pad={l:100,r:20,t:25,b:30};
+  const pw=W-pad.l-pad.r;
+  const ph=H-pad.t-pad.b;
+  const barH=Math.min(24,ph/arenaBars.length-6);
+  const step=barH+6;
+  
+  // Title
+  ctx.fillStyle='#556';ctx.font=`${Math.max(9,W*0.01)}px sans-serif`;ctx.textAlign='center';
+  ctx.fillText("模型衰減率比較 (越低 = 越抗 Collapse)",W/2,14);
+  
+  for(let i=0;i<arenaBars.length;i++){
+    const b=arenaBars[i];
+    const y=pad.t+i*step;
+    
+    // Name
+    ctx.fillStyle='#889';ctx.font=`${Math.max(8,W*0.01)}px sans-serif`;ctx.textAlign='right';
+    ctx.fillText(b.name,pad.l-6,y+barH/2+3);
+    
+    // Max bar (potential)
+    ctx.fillStyle='#151528';
+    ctx.fillRect(pad.l,y,pw,barH);
+    
+    // Current decay
+    const decayPct=b.currentE;
+    const barW=pw*decayPct;
+    const hue=decayPct*240;
+    ctx.fillStyle=`hsla(${hue},60%,50%,0.7)`;
+    ctx.fillRect(pad.l,y,barW,barH);
+    
+    // Decay label
+    ctx.fillStyle='#aab';ctx.font='8px monospace';ctx.textAlign='left';
+    ctx.fillText(`E=${b.currentE.toFixed(3)}`,pad.l+barW+4,y+barH/2+3);
+    
+    // Decay rate
+    ctx.fillStyle='#556';ctx.textAlign='right';
+    ctx.fillText(`-${(b.decay*100).toFixed(1)}%/gen`,W-pad.r-4,y+barH/2+3);
+  }
+  
+  // Simulated decay animation
+  if(running){
+    for(const b of arenaBars){
+      b.currentE=Math.max(0.05,b.currentE-b.decay*0.002);
+    }
+    if(++t%60===0){
+      generations++;
+      const worst=arenaBars[0];
+      addLog(`世代 ${generations}: ${worst.name} 熵值=${worst.currentE.toFixed(3)} (最低)`);
+    }
+  }
+  
+  // Legend
+  ctx.fillStyle='#445';ctx.font='8px sans-serif';ctx.textAlign='center';
+  ctx.fillText(`世代: ${generations} | 點擊「開始循環」模擬衰減過程`,W/2,H-8);
+}
+
+// === MAIN LOOP ===
+function frame(){
+  t++;
+  if(mode===0)drawPipeline();
+  else if(mode===1)drawScatter();
+  else if(mode===2)drawChain();
+  else if(mode===3)drawArena();
+  
+  // Update HUD
+  hudL.textContent=`迭代: ${iter}`;
+  hudR.textContent=`熵值: ${entropy.toFixed(3)}`;
+  hudD.textContent=`世代: ${generations}`;
+  
+  // Simulate entropy decay over time
+  if(running&&iter<500){
+    iter++;
+    entropy=Math.max(0.05,Math.exp(-iter*0.004)+0.05);
+  }
+  
+  animId=requestAnimationFrame(frame);
+}
+
+initMode();
+frame();
+})();
+</script>
+</body>
+</html>
